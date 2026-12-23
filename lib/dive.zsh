@@ -1,8 +1,13 @@
-# Positions are one-based offsets into a row-major chart. The outer rim is
+# Use the same array offsets in both shells.
+if [[ -n ${ZSH_VERSION:-} ]]; then setopt ksh_arrays; fi
+
+# Positions are zero-based offsets into a row-major chart. The outer rim is
 # solid, so the four offsets also work at the edge of navigable water.
-typeset -ir width=23 height=15 dock=163
-typeset -ar steps=(1 -1 23 -23)
-typeset -ar wrecks=('Glass Reef' 'The Narrows' 'Blackwater')
+typeset -ir width=23 height=15
+typeset -ir dock=$(( 7*width + 1 ))
+steps=(1 -1 23 -23)
+wrecks=('Glass Reef' 'The Narrows' 'Blackwater')
+readonly steps wrecks
 typeset -a chart hunters distance cores
 typeset -i seed rng level turn boat hull max_hull oxygen tank charges capacity
 typeset -i recovered score pearls
@@ -17,16 +22,17 @@ roll() {
 # Shortest swimming distances through the reef. Hunters only need a small
 # part of the field, so stop expanding at their detection range.
 soundings() {
-    local -i origin=$1 limit=${2:-345} head=1 here next step
-    local -a queue=($origin)
+    local -i origin=$1 limit=${2:-345} head=0 here next step
+    local -a queue
+    queue=("$origin")
     distance=()
     distance[origin]=0
-    while (( head <= $#queue )); do
-        here=$queue[head++]
+    while (( head < ${#queue[@]} )); do
+        here=${queue[head++]}
         (( distance[here] >= limit )) && continue
-        for step in $steps; do
+        for step in "${steps[@]}"; do
             (( next = here + step ))
-            [[ $chart[next] == '#' || -n $distance[next] ]] && continue
+            [[ ${chart[next]} == '#' || -n ${distance[next]} ]] && continue
             distance[next]=$(( distance[here] + 1 ))
             queue+=($next)
         done
@@ -34,7 +40,7 @@ soundings() {
 }
 
 reef() {
-    local -i x y i p length step water
+    local -i x y i p length step
     chart=()
     for (( y=0; y<height; y++ )); do
         for (( x=0; x<width; x++ )); do
@@ -50,16 +56,16 @@ reef() {
         roll 13; y=$REPLY
         roll 2; step=$(( REPLY == 1 ? 1 : width ))
         roll 4; length=$((REPLY+1))
-        (( p = y*width + x + 1 ))
+        (( p = y*width + x ))
         while (( length-- )); do
-            [[ $chart[p] == '#' ]] && break
+            [[ ${chart[p]} == '#' ]] && break
             chart[p]='#'
             (( p += step ))
         done
     done
     soundings $dock
-    for (( i=1; i<=$#chart; i++ )); do
-        if [[ $chart[i] == '.' && -z $distance[i] ]]; then
+    for (( i=0; i<${#chart[@]}; i++ )); do
+        if [[ ${chart[i]} == '.' && -z ${distance[i]} ]]; then
             chart[i]='#'
         fi
     done
@@ -69,16 +75,16 @@ reef() {
 place() {
     local symbol=$1
     local -i x y p
-    local -a candidates
+    local -a candidates=()
     for (( y=$4; y<=$5; y++ )); do
         for (( x=$2; x<=$3; x++ )); do
-            (( p = y*width + x + 1 ))
-            [[ $chart[p] == '.' ]] && (( distance[p] > 3 )) && candidates+=($p)
+            (( p = y*width + x ))
+            [[ ${chart[p]} == '.' ]] && (( distance[p] > 3 )) && candidates+=($p)
         done
     done
-    (( $#candidates )) || return 1
-    roll $#candidates
-    REPLY=$candidates[REPLY]
+    (( ${#candidates[@]} )) || return 1
+    roll ${#candidates[@]}
+    REPLY=${candidates[REPLY-1]}
     chart[REPLY]=$symbol
 }
 
@@ -112,7 +118,7 @@ lay_chart() {
         place 'M' 6 21 1 13 || return 1
         hunters+=($REPLY)
     done
-    for i in $hunters; do chart[i]='.'; done
+    for i in "${hunters[@]}"; do chart[i]='.'; done
     return 0
 }
 
@@ -122,7 +128,7 @@ begin_dive() {
     until lay_chart; do :; done
 
     # Budget for one real round trip, including detours around rock.
-    for p in $cores $dock; do
+    for p in "${cores[@]}" $dock; do
         soundings $previous
         (( route += distance[p] ))
         previous=$p
@@ -134,7 +140,7 @@ begin_dive() {
     charges=$capacity
     recovered=0
     phase=dive
-    logbook="Bring all $#cores cores back to the airlock O."
+    logbook="Bring all ${#cores[@]} cores back to the airlock O."
 }
 
 new_run() {
@@ -166,10 +172,10 @@ hit() {
 }
 
 collect() {
-    case $chart[boat] in
+    case ${chart[boat]} in
         '*') (( recovered++, score+=100 ))
              logbook="Core secured.  +100"
-             if (( recovered == $#cores )); then
+             if (( recovered == ${#cores[@]} )); then
                  logbook="All cores secured! Return to O."
              fi ;;
         '$') (( pearls++, score+=60 )); logbook="Pearl recovered.  +60" ;;
@@ -187,18 +193,18 @@ collect() {
 
 pulse() {
     local -i p removed=0
-    local -a survivors
+    local -a survivors=()
     soundings $boat 4
-    for p in $hunters; do
-        if [[ -n $distance[p] ]]; then
+    for p in "${hunters[@]}"; do
+        if [[ -n ${distance[p]} ]]; then
             (( removed++ ))
         else
             survivors+=($p)
         fi
     done
-    hunters=($survivors)
-    for (( p=1; p<=$#chart; p++ )); do
-        if [[ -n $distance[p] && $chart[p] == X ]]; then
+    hunters=("${survivors[@]}")
+    for (( p=0; p<${#chart[@]}; p++ )); do
+        if [[ -n ${distance[p]} && ${chart[p]} == X ]]; then
             chart[p]='.'
             (( removed++ ))
         fi
@@ -209,17 +215,17 @@ pulse() {
 
 hunt() {
     local -i p next step best
-    local -a survivors
-    local -A occupied
+    local -a survivors=()
+    local -a occupied=()
     (( turn % 2 == 0 )) && soundings $boat 6
-    for p in $hunters; do occupied[$p]=1; done
-    for p in $hunters; do
+    for p in "${hunters[@]}"; do occupied[$p]=1; done
+    for p in "${hunters[@]}"; do
         occupied[$p]=''
         best=$p
-        if (( turn % 2 == 0 )) && [[ -n $distance[p] ]]; then
-            for step in $steps; do
+        if (( turn % 2 == 0 )) && [[ -n ${distance[p]} ]]; then
+            for step in "${steps[@]}"; do
                 (( next = p + step ))
-                [[ -z $distance[next] || -n $occupied[$next] ]] && continue
+                [[ -z ${distance[next]} || -n ${occupied[$next]} ]] && continue
                 (( distance[next] < distance[best] )) && best=$next
             done
         fi
@@ -230,7 +236,7 @@ hunt() {
             survivors+=($best)
         fi
     done
-    hunters=($survivors)
+    hunters=("${survivors[@]}")
 }
 
 act() {
@@ -244,7 +250,7 @@ act() {
         ' ') if (( !charges )); then logbook="No pulses left. Find a battery =."; return; fi ;;
         *) return ;;
     esac
-    if [[ $chart[next] == '#' ]]; then
+    if [[ ${chart[next]} == '#' ]]; then
         logbook="Rock ahead."
         return
     fi
@@ -257,7 +263,7 @@ act() {
         collect
     fi
 
-    if (( boat == dock && recovered == $#cores && hull > 0 )); then
+    if (( boat == dock && recovered == ${#cores[@]} && hull > 0 )); then
         (( score += oxygen*5 + hull*25 ))
         if (( level == 3 )); then phase=won; else phase=refit; fi
         return
@@ -270,7 +276,7 @@ act() {
         phase=lost
         logbook="Your last cylinder ran dry."
     elif [[ -z $logbook ]]; then
-        if (( recovered == $#cores )); then
+        if (( recovered == ${#cores[@]} )); then
             logbook="Cargo full. Return to the airlock O."
         elif (( oxygen <= 12 )); then
             logbook="Air running low. Look for a cylinder +."

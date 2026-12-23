@@ -1,10 +1,10 @@
 # Undertow
 
-A turn-based submarine game written in zsh. Recover eight cores across three wrecks and get back to the airlock after each dive. Every move costs air, but you can take as long as you like to plan it.
+A turn-based submarine game for zsh and Bash. Recover eight cores across three wrecks and get back to the airlock after each dive. Every move costs air, but you can take as long as you like to plan it.
 
 ## Play
 
-You need Git to clone the repository, zsh with the `zsh/zselect` module, and a terminal at least **76 columns wide and 22 rows tall**. Tested on macOS with zsh 5.9.
+Use an interactive terminal at least **76 columns wide and 22 rows tall**. You need Git to clone the repository and either zsh or Bash to play. Tested on macOS with zsh 5.9, Bash 3.2 and Bash 5.3.
 
 ```sh
 git clone https://github.com/adhithyapandiri-a11y/undertow.git
@@ -13,6 +13,8 @@ cd undertow
 ```
 
 Press **Enter** to dive. You start at the airlock. Move your submarine `@` over each core `*`, then return to `O` to dock. The airlock becomes visible when you move off it.
+
+`./undertow` prefers zsh and falls back to Bash when zsh is unavailable. You can also run `bash ./undertow` or `zsh ./undertow` directly. For hosts that ask you to select a Bash script, choose **`play.sh`** and keep the full repository together.
 
 ![Glass Reef on turn three. A hunter is one tile above and one tile to the right of the submarine.](docs/glass-reef.png)
 
@@ -76,4 +78,4 @@ NO_COLOR=1 ./undertow
 
 ## Tests
 
-Run `zsh tests/dive.zsh` from the repository root. The tests cover map generation, hazards, upgrades, last-breath docking and a complete 1,620-point run on seed 5.
+Run `bash tests/dive.zsh` or `zsh tests/dive.zsh` from the repository root. The tests cover map generation, hazards, upgrades, last-breath docking and a complete 1,620-point run on seed 5.

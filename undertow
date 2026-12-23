@@ -1,19 +1,41 @@
-#!/usr/bin/env zsh
-emulate -R zsh
-setopt no_beep
-zmodload zsh/zselect || exit 1
-readonly root=${0:A:h}
+#!/bin/sh
+# Only the launcher needs to be POSIX sh. Explicit bash/zsh invocations
+# stay in the requested shell, even if both are installed.
+if [ -n "${ZSH_VERSION:-}" ]; then
+    emulate -R zsh
+    setopt no_beep
+    zmodload zsh/zselect || exit 1
+elif [ -z "${BASH_VERSION:-}" ] || shopt -oq posix; then
+    if command -v zsh >/dev/null 2>&1 && zsh -fc 'zmodload zsh/zselect' 2>/dev/null; then
+        exec zsh "$0" "$@"
+    fi
+    if command -v bash >/dev/null 2>&1; then exec bash +o posix "$0" "$@"; fi
+    echo 'Undertow needs Bash or zsh.' >&2
+    exit 1
+fi
+
+# Follow the link created by --install before looking for the game files.
+script=$0
+while [[ -L $script ]]; do
+    target=$(readlink "$script") || exit 1
+    if [[ $target == /* ]]; then
+        script=$target
+    else
+        script=$(dirname "$script")/$target
+    fi
+done
+root=$(cd -P "$(dirname "$script")" && pwd) || exit 1
 source "$root/lib/dive.zsh" || exit 1
 source "$root/lib/screen.zsh" || exit 1
 
 usage() {
-    print 'Undertow | a turn-based submarine game
+    printf '%s\n' 'Undertow | a turn-based submarine game
 Usage: undertow [--seed NUMBER | --install | --help]
 
 Recover the cores from three wrecks. Use WASD or arrow keys to move,
 Space to pulse, . to wait, ? for help and Q to quit.
 
-Use a terminal at least 76 columns wide and 22 lines tall.
+Run with zsh or Bash in a terminal at least 76 columns wide and 22 lines tall.
 --seed accepts 1 to 9 digits. Set NO_COLOR=1 for monochrome.
 --install links this checkout into ~/.local/bin.'
 }
@@ -27,20 +49,20 @@ case ${1:-} in
     --install)
         bin=$HOME/.local/bin
         mkdir -p "$bin" || exit 1
-        if [[ ${bin}/undertow -ef ${0:A} ]]; then
-            print "Already installed in $bin"
+        if [[ ${bin}/undertow -ef "$root/undertow" ]]; then
+            printf '%s\n' "Already installed in $bin"
         elif [[ -e $bin/undertow || -L $bin/undertow ]]; then
-            print -u2 "Another file already exists at $bin/undertow."
+            printf '%s\n' >&2 "Another file already exists at $bin/undertow."
             exit 1
         else
-            ln -s "${0:A}" "$bin/undertow" || exit 1
-            print "Linked $bin/undertow to ${0:A}. Keep this checkout in place."
+            ln -s "$root/undertow" "$bin/undertow" || exit 1
+            printf '%s\n' "Linked $bin/undertow to $root/undertow. Keep this checkout in place."
         fi
-        print "Run $bin/undertow to play."
+        printf '%s\n' "Run $bin/undertow to play."
         exit 0 ;;
     --seed)
-        if (( $# != 2 || ${#2} > 9 )) || [[ $2 != <-> ]]; then
-            print -u2 'Provide a seed of 1 to 9 digits.'
+        if (( $# != 2 || ${#2} > 9 )) || [[ -z $2 || $2 == *[!0-9]* ]]; then
+            printf '%s\n' >&2 'Provide a seed of 1 to 9 digits.'
             exit 2
         fi
         seed=$((10#$2)) ;;
@@ -49,14 +71,14 @@ case ${1:-} in
 esac
 
 if [[ ! -t 0 || ! -t 1 ]]; then
-    print -u2 'Open Undertow in an interactive terminal.'
+    printf '%s\n' >&2 'Open Undertow in an interactive terminal.'
     exit 1
 fi
 
 readonly state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/undertow
 if [[ -r $state_dir/best ]]; then
     IFS= read -r saved < "$state_dir/best"
-    [[ $saved == <-> && ${#saved} -lt 10 ]] && best=$((10#$saved))
+    [[ -n $saved && $saved != *[!0-9]* && ${#saved} -lt 10 ]] && best=$((10#$saved))
 fi
 
 save_best() {
@@ -66,33 +88,53 @@ save_best() {
     {
         mkdir -p "$state_dir" &&
         tmp=$(mktemp "$state_dir/best.XXXXXX") &&
-        print -r -- "$best" > "$tmp" &&
+        printf '%s\n' "$best" > "$tmp" &&
         mv -f "$tmp" "$state_dir/best"
     } 2>/dev/null
 }
 
+# zsh reads single characters with -k. Bash uses -n and consumes Enter.
+read_char() {
+    if [[ -n ${ZSH_VERSION:-} ]]; then
+        IFS= read -rk 1 -u 0 "$@" ch
+    else
+        IFS= read -rn 1 "$@" ch
+    fi
+}
+
+escape_timeout=0.08
+if [[ -n ${BASH_VERSION:-} ]] && (( BASH_VERSINFO[0] < 4 )); then
+    escape_timeout=1
+fi
+
 read_key() {
     local ch
-    IFS= read -rk 1 -u 0 ch || return 1
-    if [[ $ch == $'\e' ]]; then
-        key=''
-        IFS= read -rt 0.08 -k 1 -u 0 ch || return 0
-        [[ $ch == '[' || $ch == O ]] || return 0
-        IFS= read -rt 0.08 -k 1 -u 0 ch || return 0
-        case $ch in
-            A) key=w ;;
-            B) key=s ;;
-            C) key=d ;;
-            D) key=a ;;
-        esac
+    if [[ -n ${ZSH_VERSION:-} ]]; then
+        zselect -t 50 -r 0 || return 2
+        read_char || return 1
     else
-        key=${ch:l}
+        read_char -t 1 || return 2
     fi
+    case $ch in
+        $'\e')
+            key=''
+            read_char -t "$escape_timeout" || return 0
+            [[ $ch == '[' || $ch == O ]] || return 0
+            read_char -t "$escape_timeout" || return 0
+            case $ch in
+                A) key=w ;;
+                B) key=s ;;
+                C) key=d ;;
+                D) key=a ;;
+            esac ;;
+        ''|$'\r'|$'\n') key=enter ;;
+        *) key=$ch ;;
+    esac
 }
 
 restore_terminal() {
     stty "$old_tty"
-    print -rn -- $'\e[0m\e[?25h\e[?1049l'
+    printf '%s' $'\e[0m\e[?25h\e[?1049l'
 }
 
 palette
@@ -103,24 +145,28 @@ trap 'exit 130' INT
 trap 'exit 1' TERM HUP
 
 stty -echo -icanon min 1 time 0 || exit 1
-print -rn -- $'\e[?1049h\e[?25l\e[2J'
+printf '%s' $'\e[?1049h\e[?25l\e[2J'
 check_size() {
     local -a size
-    size=($(stty size))
-    if [[ $dimensions != "$size" ]]; then
-        dimensions="$size"
-        (( too_small = size[1] < 22 || size[2] < 76 ))
+    size=($(stty size)) || exit 1
+    if [[ $dimensions != "${size[*]}" ]]; then
+        dimensions="${size[*]}"
+        too_small=$(( size[0] < 22 || size[1] < 76 ))
         draw
     fi
 }
 
 check_size
 while true; do
-    if ! zselect -t 50 -r 0; then
-        check_size
-        continue
-    fi
-    read_key || break
+    read_key
+    case $? in
+        1) break ;;
+        2) check_size; continue ;;
+    esac
+    case $key in
+        W) key=w ;; A) key=a ;; S) key=s ;; D) key=d ;;
+        Q) key=q ;; N) key=n ;; Y) key=y ;; R) key=r ;;
+    esac
     if (( too_small )); then
         [[ $key == q ]] && break
         continue
@@ -131,7 +177,7 @@ while true; do
         dive:q|refit:q) previous_phase=$phase; phase=quit ;;
         title:\?|dive:\?|refit:\?) previous_phase=$phase; phase=guide ;;
         guide:*) phase=$previous_phase ;;
-        title:$'\n'|title:$'\r'|won:r|lost:r) new_run $seed ;;
+        title:enter|won:r|lost:r) new_run $seed ;;
         won:n|lost:n) random_seed; new_run $seed ;;
         refit:[123]) upgrade $key ;;
         dive:*)

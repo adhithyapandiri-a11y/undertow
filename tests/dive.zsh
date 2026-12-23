@@ -1,9 +1,10 @@
 #!/usr/bin/env zsh
-emulate -R zsh
-source "${0:A:h:h}/lib/dive.zsh" || exit 1
+cd "$(dirname "$0")/.." || exit 1
+source lib/dive.zsh || exit 1
+source lib/screen.zsh || exit 1
 
 fail() {
-    print -u2 "Failed: $1 (seed $seed, dive $level, turn $turn)"
+    printf '%s\n' >&2 "Failed: $1 (seed $seed, dive $level, turn $turn)"
     exit 1
 }
 
@@ -12,17 +13,21 @@ for sample in 0 1 5 97 65536 999999999; do
     for stage in 1 2 3; do
         (( stage == 1 )) || upgrade 2
         soundings $dock
-        for pos in $cores $hunters; do
-            [[ -n $distance[pos] ]] || fail 'unreachable objective or hunter'
+        for pos in "${cores[@]}" "${hunters[@]}"; do
+            [[ -n ${distance[pos]} ]] || fail 'unreachable objective or hunter'
         done
         (( charges == stage + 1 )) || fail 'capacitor'
-        (( $#chart == width*height )) || fail 'chart size'
-        (( $#cores == (stage == 1 ? 2 : 3) )) || fail 'core count'
+        (( ${#chart[@]} == width*height )) || fail 'chart size'
+        (( ${#cores[@]} == (stage == 1 ? 2 : 3) )) || fail 'core count'
     done
 done
 
 new_run 5
-original="${(j::)chart}"
+original="${chart[*]}"
+frame=()
+dive_screen
+[[ ${frame[2]} == *"Glass Reef"* && ${frame[9]} == "  ##@ "* ]] || fail 'initial display'
+[[ ${frame[0]} == *"Best 0"* && ${frame[6]} == *"0/2"* ]] || fail 'initial counters'
 act a
 (( boat == dock && turn == 0 && oxygen == tank )) || fail 'wall cost'
 hunters=()
@@ -35,14 +40,14 @@ act d
 (( hull == 3 )) || fail 'safe vent'
 
 new_run 5
-[[ $original == "${(j::)chart}" ]] || fail 'seed replay'
+[[ $original == "${chart[*]}" ]] || fail 'seed replay'
 hunters=($((dock+2)) $((dock+5)))
 chart[dock+3]=X
 act ' '
-(( $#hunters == 1 && charges == 1 )) || fail 'pulse range'
-[[ $chart[dock+3] == '.' ]] || fail 'mine clearance'
+(( ${#hunters[@]} == 1 && charges == 1 )) || fail 'pulse range'
+[[ ${chart[dock+3]} == '.' ]] || fail 'mine clearance'
 act '.'
-(( hunters[1] == dock+4 )) || fail 'hunter timing'
+(( hunters[0] == dock+4 )) || fail 'hunter timing'
 charges=0
 act ' '
 (( turn == 2 )) || fail 'empty pulse cost'
@@ -53,7 +58,7 @@ act '.'
 [[ $phase == lost ]] || fail 'out of air'
 new_run 5
 boat=$((dock+1))
-recovered=$#cores
+recovered=${#cores[@]}
 oxygen=1
 act a
 [[ $phase == refit ]] || fail 'last breath docking'
@@ -67,10 +72,10 @@ dives=(
     'dddddd ddw dwdwwww.dddddssdddddsssssss.ssawwwwwwwwwaaaawwaaa.aasasssssdsssssaaaaaaawaaawwww'
     'dwwd.dd dddwdddddd ddddwdsssssssaasddwwwaawwwwaaaaaaasaa ssssdssaassaaaaaawwwwww'
 )
-for moves in $dives; do
-    for action in "${(@s::)moves}"; do
+for moves in "${dives[@]}"; do
+    for (( i=0; i<${#moves}; i++ )); do
         [[ $phase == dive ]] || fail 'ended early'
-        act "$action"
+        act "${moves:$i:1}"
     done
     if (( level < 3 )); then
         [[ $phase == refit ]] || fail 'missed airlock'
@@ -78,4 +83,4 @@ for moves in $dives; do
     fi
 done
 [[ $phase == won && $score == 1620 ]] || fail 'final score'
-print 'Dive tests passed.'
+printf '%s\n' 'Dive tests passed.'

@@ -1,10 +1,9 @@
 typeset -a frame
-typeset -A ink
 typeset reset cyan white deep dim red gold green violet
-typeset -i best
+typeset -i best=0
 
 palette() {
-    if (( ! ${+NO_COLOR} )) && [[ $TERM != dumb ]]; then
+    if [[ -z ${NO_COLOR+x} && $TERM != dumb ]]; then
         reset=$'\e[0m'
         cyan=$'\e[1;96m'
         white=$'\e[1;97m'
@@ -15,9 +14,19 @@ palette() {
         green=$'\e[1;92m'
         violet=$'\e[1;95m'
     fi
-    ink=('#' "$deep" '.' "$dim" 'O' "$green" '*' "$gold" '$' "$violet"
-         '@' "$cyan" 'X' "$red" 'M' "$red" '+' "$green" '=' "$cyan"
-         '~' "$dim" '!' "$red")
+}
+
+# Keep the palette usable on Bash 3, which has no associative arrays.
+tile_color() {
+    case $1 in
+        '#') color=$deep ;;
+        '.'|'~') color=$dim ;;
+        'O'|'+') color=$green ;;
+        '*') color=$gold ;;
+        '$') color=$violet ;;
+        '@'|'=') color=$cyan ;;
+        'X'|'M'|'!') color=$red ;;
+    esac
 }
 
 title_screen() {
@@ -65,9 +74,9 @@ help_screen() {
 dive_screen() {
     local -a view panel
     local -i p i
-    local row symbol glyph air_color danger vent under
-    view=($chart)
-    for p in $hunters; do view[p]=M; done
+    local row symbol glyph air_color danger vent under color
+    view=("${chart[@]}")
+    for p in "${hunters[@]}"; do view[p]=M; done
     view[boat]='@'
     if (( turn % 2 )); then
         danger="${red}MOVE"
@@ -80,11 +89,11 @@ dive_screen() {
     (( oxygen <= 15 )) && air_color=$gold
     (( oxygen <= 7 )) && air_color=$red
     panel=(
-        "${cyan}DIVE $level/3  ${white}$wrecks[level]"
+        "${cyan}DIVE $level/3  ${white}${wrecks[level-1]}"
         ""
         "${white}Air      $air_color$oxygen   ${dim}Turn $turn"
         "${white}Hull     ${green}$hull/$max_hull"
-        "${white}Cores    ${gold}$recovered/$#cores"
+        "${white}Cores    ${gold}$recovered/${#cores[@]}"
         "${white}Pulses   ${cyan}$charges"
         ""
         "${dim}ON YOUR NEXT TURN"
@@ -97,31 +106,33 @@ dive_screen() {
         "${red}M ${white}Hunter   ${red}X ${white}Mine"
     )
     frame+=("  ${cyan}U N D E R T O W     ${white}Score $score    ${dim}Best $best    Seed $seed" "")
-    for (( i=1; i<=height; i++ )); do
+    for (( i=0; i<height; i++ )); do
         row='  '
-        for (( p=(i-1)*width+1; p<=i*width; p++ )); do
-            symbol=$view[p]
+        for (( p=i*width; p<(i+1)*width; p++ )); do
+            symbol=${view[p]}
             if [[ $symbol == '~' ]] && (( turn % 2 == 0 )); then symbol='!'; fi
             glyph="$symbol "
             [[ $symbol == '#' ]] && glyph='##'
             # A hunter can share a square with a pickup or a hazard.
-            if [[ $symbol == M && $chart[p] != '.' ]]; then
-                under=$chart[p]
+            if [[ $symbol == M && ${chart[p]} != '.' ]]; then
+                under=${chart[p]}
                 if [[ $under == '~' ]] && (( turn % 2 == 0 )); then under='!'; fi
-                glyph="M$ink[$under]$under"
+                tile_color "$under"
+                glyph="M$color$under"
             fi
-            row+="$ink[$symbol]$glyph"
+            tile_color "$symbol"
+            row+="$color$glyph"
         done
-        frame+=("$row  $panel[i]")
+        frame+=("$row  ${panel[i]}")
     done
     frame+=("" "  ${white}$logbook" "" \
         "  ${cyan}WASD ${white}Move   ${cyan}Space ${white}Pulse   ${cyan}. ${white}Wait   ${cyan}? ${white}Guide   ${cyan}Q ${white}Quit")
 }
 
 refit_screen() {
-    frame+=("" "" "" "    ${cyan}AIRLOCK SEALED    ${white}$wrecks[level] cleared" "" \
+    frame+=("" "" "" "    ${cyan}AIRLOCK SEALED    ${white}${wrecks[level-1]} cleared" "" \
         "    ${dim}Cores $recovered    Air $oxygen    Hull $hull    Total score $score" "" \
-        "    ${white}Next stop: $wrecks[level+1]. Choose one before you dive." "" \
+        "    ${white}Next stop: ${wrecks[level]}. Choose one before you dive." "" \
         "    ${cyan}[1]  ${white}Reinforced hull     ${green}Full repair and +2 max hull" "" \
         "    ${cyan}[2]  ${white}Capacitor           ${green}+1 pulse per dive" "" \
         "    ${cyan}[3]  ${white}Cash out salvage    ${gold}+250 points" "" "" \
@@ -132,7 +143,7 @@ end_screen() {
     local heading="${red}SIGNAL LOST     ${white}$logbook"
     [[ $phase == won ]] && heading="${cyan}BACK ON DECK    ${white}All eight cores recovered."
     frame+=("" "" "" "    $heading" "" \
-        "    ${dim}Wreck      ${white}$level / 3  $wrecks[level]" \
+        "    ${dim}Wreck      ${white}$level / 3  ${wrecks[level-1]}" \
         "    ${dim}Pearls     ${violet}$pearls" \
         "    ${dim}Score      ${gold}$score    ${dim}Best  ${white}$best" "" \
         "    ${dim}Replay with ./undertow --seed $seed" "" "" \
@@ -153,6 +164,10 @@ draw() {
             won|lost) end_screen ;;
         esac
     fi
-    local sep=$reset$'\e[K\r\n'
-    print -rn -- $'\e[H'"${(pj:$sep:)frame}"$reset$'\e[J'
+    local line output=$'\e[H' sep=''
+    for line in "${frame[@]}"; do
+        output+="$sep$line$reset"
+        sep=$'\e[K\r\n'
+    done
+    printf '%s' "$output"$'\e[J'
 }
