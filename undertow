@@ -1,0 +1,144 @@
+#!/usr/bin/env zsh
+emulate -R zsh
+setopt no_beep
+zmodload zsh/zselect || exit 1
+readonly root=${0:A:h}
+source "$root/lib/dive.zsh" || exit 1
+source "$root/lib/screen.zsh" || exit 1
+
+usage() {
+    print 'Undertow | a turn-based submarine game
+Usage: undertow [--seed NUMBER | --install | --help]
+
+Recover the cores from three wrecks. Use WASD or arrow keys to move,
+Space to pulse, . to wait, ? for help and Q to quit.
+
+Use a terminal at least 76 columns wide and 22 lines tall.
+--seed accepts 1 to 9 digits. Set NO_COLOR=1 for monochrome.
+--install links this checkout into ~/.local/bin.'
+}
+
+random_seed() {
+    (( seed = (RANDOM * 32768 + RANDOM) % 1000000000 ))
+}
+
+case ${1:-} in
+    --help|-h) usage; exit 0 ;;
+    --install)
+        bin=$HOME/.local/bin
+        mkdir -p "$bin" || exit 1
+        if [[ ${bin}/undertow -ef ${0:A} ]]; then
+            print "Already installed in $bin"
+        elif [[ -e $bin/undertow || -L $bin/undertow ]]; then
+            print -u2 "Another file already exists at $bin/undertow."
+            exit 1
+        else
+            ln -s "${0:A}" "$bin/undertow" || exit 1
+            print "Linked $bin/undertow to ${0:A}. Keep this checkout in place."
+        fi
+        print "Run $bin/undertow to play."
+        exit 0 ;;
+    --seed)
+        if (( $# != 2 || ${#2} > 9 )) || [[ $2 != <-> ]]; then
+            print -u2 'Provide a seed of 1 to 9 digits.'
+            exit 2
+        fi
+        seed=$((10#$2)) ;;
+    '') random_seed ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+if [[ ! -t 0 || ! -t 1 ]]; then
+    print -u2 'Open Undertow in an interactive terminal.'
+    exit 1
+fi
+
+readonly state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/undertow
+if [[ -r $state_dir/best ]]; then
+    IFS= read -r saved < "$state_dir/best"
+    [[ $saved == <-> && ${#saved} -lt 10 ]] && best=$((10#$saved))
+fi
+
+save_best() {
+    (( score > best )) || return
+    best=$score
+    local tmp
+    {
+        mkdir -p "$state_dir" &&
+        tmp=$(mktemp "$state_dir/best.XXXXXX") &&
+        print -r -- "$best" > "$tmp" &&
+        mv -f "$tmp" "$state_dir/best"
+    } 2>/dev/null
+}
+
+read_key() {
+    local ch
+    IFS= read -rk 1 -u 0 ch || return 1
+    if [[ $ch == $'\e' ]]; then
+        key=''
+        IFS= read -rt 0.08 -k 1 -u 0 ch || return 0
+        [[ $ch == '[' || $ch == O ]] || return 0
+        IFS= read -rt 0.08 -k 1 -u 0 ch || return 0
+        case $ch in
+            A) key=w ;;
+            B) key=s ;;
+            C) key=d ;;
+            D) key=a ;;
+        esac
+    else
+        key=${ch:l}
+    fi
+}
+
+restore_terminal() {
+    stty "$old_tty"
+    print -rn -- $'\e[0m\e[?25h\e[?1049l'
+}
+
+palette
+phase=title
+old_tty=$(stty -g) || exit 1
+trap restore_terminal EXIT
+trap 'exit 130' INT
+trap 'exit 1' TERM HUP
+
+stty -echo -icanon min 1 time 0 || exit 1
+print -rn -- $'\e[?1049h\e[?25l\e[2J'
+check_size() {
+    local -a size
+    size=($(stty size))
+    if [[ $dimensions != "$size" ]]; then
+        dimensions="$size"
+        (( too_small = size[1] < 22 || size[2] < 76 ))
+        draw
+    fi
+}
+
+check_size
+while true; do
+    if ! zselect -t 50 -r 0; then
+        check_size
+        continue
+    fi
+    read_key || break
+    if (( too_small )); then
+        [[ $key == q ]] && break
+        continue
+    fi
+    case $phase:$key in
+        title:q|won:q|lost:q|quit:y) break ;;
+        quit:n) phase=$previous_phase ;;
+        dive:q|refit:q) previous_phase=$phase; phase=quit ;;
+        title:\?|dive:\?|refit:\?) previous_phase=$phase; phase=guide ;;
+        guide:*) phase=$previous_phase ;;
+        title:$'\n'|title:$'\r'|won:r|lost:r) new_run $seed ;;
+        won:n|lost:n) random_seed; new_run $seed ;;
+        refit:[123]) upgrade $key ;;
+        dive:*)
+            act "$key"
+            [[ $phase == won || $phase == lost || $phase == refit ]] && save_best
+            ;;
+    esac
+    draw
+done
+exit 0
